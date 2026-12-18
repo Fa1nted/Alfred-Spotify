@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync, copyFileSync, chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const BUNDLE = "nl.deproductbuilder.alfredspotify";
 const OUT = new URL("./dist/Spotify/", import.meta.url).pathname;
 rmSync(OUT, { recursive: true, force: true });
@@ -178,6 +178,15 @@ writeFileSync(join(OUT, "spotify.alfredui/ui.json"), JSON.stringify(ui, null, 2)
 
 const shim = `#!/bin/zsh --no-rcs
 here=\${0:A:h}
+# A workflow installed from a downloaded file carries macOS's download tag, and macOS then
+# refuses to let Alfred start these scripts directly. Remove that tag from this folder's files.
+if zmodload -F zsh/attr b:zgetattr 2>/dev/null; then
+  zgetattr $0 com.apple.quarantine _q 2>/dev/null && for f in $here/*(N.); /usr/bin/xattr -d com.apple.quarantine $f 2>/dev/null
+elif /usr/bin/xattr -p com.apple.quarantine $0 >/dev/null 2>&1; then
+  for f in $here/*(N.); /usr/bin/xattr -d com.apple.quarantine $f 2>/dev/null
+fi
+# "pass <text>": run by Alfred just before a window opens. Does only the step above.
+[[ $1 == pass ]] && { print -rn -- "$2"; exit 0 }
 export NODE_COMPILE_CACHE="\${HOME}/Library/Application Support/AlfredSpotify/ccache"
 for n in /opt/homebrew/bin/node /usr/local/bin/node \${HOME}/.volta/bin/node \${HOME}/.local/share/fnm/aliases/default/bin/node /usr/bin/node; do
   [[ -x $n ]] && exec $n $here/sp.mjs "$@"
@@ -213,11 +222,13 @@ const link = (a, b) => { (connections[a] ||= []).push({ destinationuid: b, modif
 
 add("KW", "input.keyword", { argumenttype: 1, keyword: "{var:kw_spotify}", skipuniversalaction: true, subtext: "Search and play songs, artists, albums and playlists", text: "Spotify", withspace: true }, 30, 30);
 add("UI", "userinterface.alfredui", { launchmode: 0, path: "spotify.alfredui", stackview: false }, 260, 30);
-link("KW", "UI");
+// PASS clears macOS's download tag from bin/ (if any) before the window starts its scripts.
+add("PASS", "action.script", { concurrently: true, escaping: 0, script: '/bin/zsh ./bin/sp pass "$1"', scriptargtype: 1, scriptfile: "", type: 11 }, 150, 30, 2);
+link("KW", "PASS"); link("PASS", "UI");
 
 const action = (uid, kw, title, sub, cmd, y, notify = false) => {
   add(`${uid}KW`, "input.keyword", { argumenttype: 2, keyword: kw, skipuniversalaction: true, subtext: sub, text: title, withspace: false }, 30, y);
-  add(`${uid}RUN`, "action.script", { concurrently: false, escaping: 0, script: `./bin/sp ${cmd}`, scriptargtype: 1, scriptfile: "", type: 11 }, 260, y, 2);
+  add(`${uid}RUN`, "action.script", { concurrently: false, escaping: 0, script: `/bin/zsh ./bin/sp ${cmd}`, scriptargtype: 1, scriptfile: "", type: 11 }, 260, y, 2);
   link(`${uid}KW`, `${uid}RUN`);
   if (notify) {
     add(`${uid}NOTE`, "output.notification", { lastpathcomponent: false, onlyshowifquerypopulated: true, removeextension: false, text: "{query}", title: "Spotify" }, 470, y);
